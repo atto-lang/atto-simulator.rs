@@ -1,6 +1,7 @@
+mod input;
 use std::{
     collections::{BTreeMap, VecDeque},
-    io::{self, Read},
+    io,
     process::ExitCode,
 };
 
@@ -74,10 +75,10 @@ fn simulate(input: &str) -> Result<Vec<String>, String> {
 }
 
 fn run() -> Result<(), String> {
-    let mut input = String::new();
-    io::stdin()
-        .read_to_string(&mut input)
-        .map_err(|e| e.to_string())?;
+    if std::env::args_os().len() != 1 {
+        return Err("unexpected arguments".into());
+    }
+    let input = input::text(io::stdin().lock(), 1024 * 1024).map_err(|e| e.to_string())?;
     for line in simulate(&input)? {
         println!("{line}");
     }

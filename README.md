@@ -34,3 +34,7 @@ Run the Rust tests with `cargo test --locked`.
 ## Future work
 
 The simulator executes an abstract script. Running arbitrary Atto actors, controlling real networks and generating seeded fault workloads are future work.
+
+## Input limits
+
+Standard input is limited to 1 MiB.
