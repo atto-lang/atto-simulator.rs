@@ -1,0 +1,10 @@
+0 send alpha before
+1 down alpha
+1 send alpha lost
+2 step alpha
+2 send beta independent
+2 step beta
+3 up alpha
+3 send alpha after
+4 step alpha
+4 step alpha
