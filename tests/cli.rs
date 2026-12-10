@@ -58,3 +58,56 @@ fn rejects_oversized_standard_input_before_parsing() {
         "input exceeds 1048576 bytes",
     );
 }
+
+#[test]
+fn exports_replay_records_with_ticks_and_source_order() {
+    let script = "4 step a\n1 send a first\n1 down a\n1 send a lost\n2 step a\n2 send b π\n2 step b\n3 up a\n5 step a\n";
+    let expected = concat!(
+        "0\ta\tqueue\t1 first\n",
+        "1\ta\tdown\t1\n",
+        "2\ta\tdrop\t1 lost\n",
+        "3\ta\tpaused\t2\n",
+        "4\tb\tqueue\t2 π\n",
+        "5\tb\treceive\t2 π\n",
+        "6\ta\tup\t3\n",
+        "7\ta\treceive\t4 first\n",
+        "8\ta\tidle\t5\n",
+    );
+    check(&["--replay-tsv"], script, 0, expected);
+    check(&["--replay-tsv"], script, 0, expected);
+}
+
+#[test]
+fn replay_rejects_invalid_input_without_partial_output() {
+    check(
+        &["--replay-tsv"],
+        "0 send a first\n-1 step a\n",
+        2,
+        "invalid tick",
+    );
+}
+
+#[test]
+fn replay_rejects_output_larger_than_reader_limit() {
+    check(
+        &["--replay-tsv"],
+        &"0 step a\n".repeat(100_000),
+        2,
+        "replay trace exceeds 1048576 bytes",
+    );
+}
+
+#[test]
+fn replay_rejects_extra_options() {
+    check(
+        &["--replay-tsv", "--replay-tsv"],
+        "",
+        2,
+        "unexpected arguments",
+    );
+}
+
+#[test]
+fn replay_empty_script_emits_empty_trace() {
+    check(&["--replay-tsv"], "# comment\n\n", 0, "");
+}
