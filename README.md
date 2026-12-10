@@ -29,6 +29,28 @@ Expected stdout:
 
 A valid scenario exits 0. Malformed scripts exit 2.
 
+## Export a replay transcript
+
+```sh
+cargo run --locked -- --replay-tsv < examples/outage.txt > trace.tsv
+```
+
+Run [atto-replay](https://github.com/atto-lang/atto-replay.rs) with a baseline
+trace and this candidate trace to compare the first differing event. Use
+separate files for separate executions.
+
+Each record has four tab-separated fields: `SEQUENCE ACTOR KIND VALUE`.
+The sequence starts at zero after sorting by virtual tick and source order.
+The value contains the canonical unsigned decimal tick, followed by one
+space and the original payload for queue, receive and drop events.
+Other events contain just the tick. The default human-readable output is
+unchanged. This format preserves virtual timing as well as event ordering.
+
+Replay export is limited to 1 MiB including newlines, matching the current
+replay reader limit. An oversized trace or invalid script exits 2 without
+printing a partial trace. Empty scenarios produce an empty trace.
+These are simulated events, not captured production runtime schedules.
+
 Run the Rust tests with `cargo test --locked`.
 
 ## Future work
