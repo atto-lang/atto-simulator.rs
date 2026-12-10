@@ -1,0 +1,58 @@
+; Abstract one-actor mailbox accounting; unbounded integer counts.
+; FIFO payload order, real runtime scheduling and Rust refinement are separate.
+(set-logic QF_LIA)
+(declare-const pending Int)
+(declare-const queued Int)
+(declare-const received Int)
+(declare-const dropped Int)
+(declare-const paused Bool)
+(declare-const op Int)
+; 0=down, 1=up, 2=step, 3=send
+(define-fun legal () Bool (and (<= 0 op) (<= op 3)))
+(define-fun inv () Bool
+  (and (<= 0 pending) (<= 0 received) (<= 0 dropped)
+       (= queued (+ pending received))))
+(define-fun enq () Bool (and (= op 3) (not paused)))
+(define-fun recv () Bool (and (= op 2) (not paused) (> pending 0)))
+(define-fun drop () Bool (and (= op 3) paused))
+(define-fun p1 () Int (+ pending (ite enq 1 0) (ite recv (- 1) 0)))
+(define-fun q1 () Int (+ queued (ite enq 1 0)))
+(define-fun r1 () Int (+ received (ite recv 1 0)))
+(define-fun d1 () Int (+ dropped (ite drop 1 0)))
+; Zero initial state satisfies the invariant.
+(push)
+(assert (= pending 0)) (assert (= queued 0))
+(assert (= received 0)) (assert (= dropped 0))
+(assert (not inv))
+(check-sat)
+(pop)
+; Inductive preservation for every admitted action and count.
+(push)
+(assert inv) (assert legal)
+(assert (not (and (<= 0 p1) (<= 0 r1) (<= 0 d1) (= q1 (+ p1 r1)))))
+(check-sat)
+(pop)
+; Outage preserves already queued messages and blocks new deliveries.
+(push)
+(assert inv) (assert legal) (assert paused)
+(assert (or (distinct p1 pending) (distinct q1 queued) (distinct r1 received)))
+(check-sat)
+(pop)
+; Every send settles once as queued or dropped, never both.
+(push)
+(assert inv) (assert (= op 3))
+(assert (distinct (+ (- q1 queued) (- d1 dropped)) 1))
+(check-sat)
+(pop)
+; Negative control: allow a paused step to deliver.
+(push)
+(assert inv) (assert paused) (assert (= op 2)) (assert (> pending 0))
+(assert (distinct (- pending 1) pending))
+(check-sat)
+(pop)
+; Negative control: count a dropped message as a queued message too.
+(push)
+(assert inv) (assert paused) (assert (= op 3))
+(assert (distinct (+ (- (+ queued 1) queued) (- d1 dropped)) 1))
+(check-sat)
+(pop)
