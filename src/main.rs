@@ -18,7 +18,15 @@ enum Action<'a> {
     Send(&'a str),
 }
 
-fn simulate(input: &str) -> Result<Vec<String>, String> {
+const MAX_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Copy)]
+enum OutputFormat {
+    Human,
+    ReplayTsv,
+}
+
+fn simulate(input: &str, format: OutputFormat) -> Result<Vec<String>, String> {
     let mut script = Vec::new();
     for (index, line) in input.lines().enumerate() {
         let line = line.trim();
@@ -47,39 +55,58 @@ fn simulate(input: &str) -> Result<Vec<String>, String> {
     script.sort_unstable_by_key(|&(tick, index, _, _)| (tick, index));
     let mut actors: BTreeMap<&str, Actor<'_>> = BTreeMap::new();
     let mut transcript = Vec::new();
-    for (tick, _, name, action) in script {
+    let mut trace_bytes = 0;
+    for (sequence, (tick, _, name, action)) in script.into_iter().enumerate() {
         let actor = actors.entry(name).or_default();
-        let result = match action {
+        let (kind, payload) = match action {
             Action::Down => {
                 actor.paused = true;
-                "down".into()
+                ("down", None)
             }
             Action::Up => {
                 actor.paused = false;
-                "up".into()
+                ("up", None)
             }
-            Action::Step if actor.paused => "paused".into(),
+            Action::Step if actor.paused => ("paused", None),
             Action::Step => actor
                 .inbox
                 .pop_front()
-                .map_or_else(|| "idle".into(), |message| format!("receive {message}")),
-            Action::Send(message) if actor.paused => format!("drop {message}"),
+                .map_or(("idle", None), |message| ("receive", Some(message))),
+            Action::Send(message) if actor.paused => ("drop", Some(message)),
             Action::Send(message) => {
                 actor.inbox.push_back(message);
-                format!("queue {message}")
+                ("queue", Some(message))
             }
         };
-        transcript.push(format!("{tick} {name} {result}"));
+        let mut line = match format {
+            OutputFormat::Human => format!("{tick} {name} {kind}"),
+            OutputFormat::ReplayTsv => format!("{sequence}\t{name}\t{kind}\t{tick}"),
+        };
+        if let Some(payload) = payload {
+            line.push(' ');
+            line.push_str(payload);
+        }
+        if matches!(format, OutputFormat::ReplayTsv) {
+            // Include the newline written by println!, so replay can read the entire trace.
+            trace_bytes += line.len() + 1;
+            if trace_bytes > MAX_BYTES {
+                return Err(format!("replay trace exceeds {MAX_BYTES} bytes"));
+            }
+        }
+        transcript.push(line);
     }
     Ok(transcript)
 }
 
 fn run() -> Result<(), String> {
-    if std::env::args_os().len() != 1 {
-        return Err("unexpected arguments".into());
-    }
-    let input = input::text(io::stdin().lock(), 1024 * 1024).map_err(|e| e.to_string())?;
-    for line in simulate(&input)? {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let format = match args.as_slice() {
+        [] => OutputFormat::Human,
+        [arg] if arg == "--replay-tsv" => OutputFormat::ReplayTsv,
+        _ => return Err("unexpected arguments".into()),
+    };
+    let input = input::text(io::stdin().lock(), MAX_BYTES).map_err(|e| e.to_string())?;
+    for line in simulate(&input, format)? {
         println!("{line}");
     }
     Ok(())
@@ -110,12 +137,22 @@ mod tests {
             "3 actor up",
             "4 actor receive first",
         ];
-        assert_eq!(simulate(script).unwrap(), expected);
-        assert_eq!(simulate(script).unwrap(), expected);
+        assert_eq!(simulate(script, OutputFormat::Human).unwrap(), expected);
+        assert_eq!(simulate(script, OutputFormat::Human).unwrap(), expected);
     }
 
     #[test]
     fn refuses_bad_virtual_time() {
-        assert!(simulate("-10 step a").is_err());
+        assert!(simulate("-10 step a", OutputFormat::Human).is_err());
+    }
+
+    #[test]
+    fn replay_limit_includes_the_final_newline() {
+        let overhead = "0\ta\tqueue\t0 \n".len();
+        let payload = "x".repeat(MAX_BYTES - overhead);
+        let script = format!("0 send a {payload}");
+        let trace = simulate(&script, OutputFormat::ReplayTsv).unwrap();
+        assert_eq!(trace[0].len() + 1, MAX_BYTES);
+        assert!(simulate(&format!("{script}x"), OutputFormat::ReplayTsv).is_err());
     }
 }
