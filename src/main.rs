@@ -156,3 +156,78 @@ mod tests {
         assert!(simulate(&format!("{script}x"), OutputFormat::ReplayTsv).is_err());
     }
 }
+
+#[cfg(test)]
+mod bounded_history_tests {
+    use super::*;
+
+    #[test]
+    fn simulator_matches_independent_event_ledger() {
+        let actions = [
+            ("down", None),
+            ("up", None),
+            ("step", None),
+            ("send", Some("x")),
+            ("send", Some("y")),
+        ];
+        // The oracle reconstructs state from completed events, not a mailbox queue.
+        for length in 0..=5 {
+            for mut code in 0..10_usize.pow(length) {
+                let mut script = String::new();
+                let mut history = Vec::new();
+                let mut expected = Vec::new();
+                for sequence in 0..length {
+                    let choice = code % 10;
+                    code /= 10;
+                    let actor = ["a", "b"][choice / 5];
+                    let (op, payload) = actions[choice % 5];
+                    let prior: Vec<_> = history
+                        .iter()
+                        .copied()
+                        .filter(|(name, _, _)| *name == actor)
+                        .collect();
+                    let paused = prior
+                        .iter()
+                        .rev()
+                        .find(|(_, kind, _)| *kind == "down" || *kind == "up")
+                        .is_some_and(|(_, kind, _)| *kind == "down");
+                    let received = prior
+                        .iter()
+                        .filter(|(_, kind, _)| *kind == "receive")
+                        .count();
+                    let pending = prior
+                        .iter()
+                        .filter(|(_, kind, _)| *kind == "queue")
+                        .nth(received)
+                        .and_then(|(_, _, value)| *value);
+                    let (kind, value) = match op {
+                        "down" | "up" => (op, None),
+                        "send" if paused => ("drop", payload),
+                        "send" => ("queue", payload),
+                        "step" if paused => ("paused", None),
+                        "step" => pending.map_or(("idle", None), |v| ("receive", Some(v))),
+                        _ => unreachable!(),
+                    };
+                    script.push_str(&format!("0 {op} {actor}"));
+                    if let Some(p) = payload {
+                        script.push(' ');
+                        script.push_str(p);
+                    }
+                    script.push('\n');
+                    history.push((actor, kind, value));
+                    let mut row = format!("{sequence}\t{actor}\t{kind}\t0");
+                    if let Some(v) = value {
+                        row.push(' ');
+                        row.push_str(v);
+                    }
+                    expected.push(row);
+                }
+                assert_eq!(
+                    simulate(&script, OutputFormat::ReplayTsv).unwrap(),
+                    expected,
+                    "scenario: {script}"
+                );
+            }
+        }
+    }
+}
