@@ -267,8 +267,8 @@ mod virtual_tick_tests {
                                 let mut paused = false;
                                 while !rows.is_empty() {
                                     let mut next = 0;
-                                    for i in 1..rows.len() {
-                                        if rows[i].0 < rows[next].0 {
+                                    for (i, row) in rows.iter().enumerate().skip(1) {
+                                        if row.0 < rows[next].0 {
                                             next = i;
                                         }
                                     }
