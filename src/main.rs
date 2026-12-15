@@ -231,3 +231,85 @@ mod bounded_history_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod virtual_tick_tests {
+    use super::*;
+
+    #[test]
+    fn nonmonotonic_input_matches_independent_stable_selection() {
+        // Five distinct operations, all source permutations, and three ticks
+        // per source position: 120 * 3^5 = 29,160 scenarios.
+        let ops = ["send a x", "down a", "send a y", "up a", "step a"];
+        let mut scenarios = 0;
+        for a in 0..5 {
+            for b in 0..5 {
+                for c in 0..5 {
+                    for d in 0..5 {
+                        for e in 0..5 {
+                            let order = [a, b, c, d, e];
+                            if (0..5).any(|i| !order.contains(&i)) {
+                                continue;
+                            }
+                            for mut code in 0..3_usize.pow(5) {
+                                let mut rows = Vec::new();
+                                let mut script = String::new();
+                                for op in order {
+                                    let tick = code % 3;
+                                    code /= 3;
+                                    rows.push((tick, op));
+                                    script.push_str(&format!("{tick} {}\n", ops[op]));
+                                }
+                                // Independent stable selection by scanning the
+                                // remaining source rows; no sorting primitive.
+                                let mut expected = Vec::new();
+                                let mut pending = Vec::new();
+                                let mut paused = false;
+                                while !rows.is_empty() {
+                                    let mut next = 0;
+                                    for i in 1..rows.len() {
+                                        if rows[i].0 < rows[next].0 {
+                                            next = i;
+                                        }
+                                    }
+                                    let (tick, op) = rows.remove(next);
+                                    let result = match op {
+                                        0 | 2 => {
+                                            let payload = if op == 0 { "x" } else { "y" };
+                                            if paused {
+                                                format!("drop\t{tick} {payload}")
+                                            } else {
+                                                pending.push(payload);
+                                                format!("queue\t{tick} {payload}")
+                                            }
+                                        }
+                                        1 => {
+                                            paused = true;
+                                            format!("down\t{tick}")
+                                        }
+                                        3 => {
+                                            paused = false;
+                                            format!("up\t{tick}")
+                                        }
+                                        4 if paused => format!("paused\t{tick}"),
+                                        4 if pending.is_empty() => format!("idle\t{tick}"),
+                                        4 => format!("receive\t{tick} {}", pending.remove(0)),
+                                        _ => unreachable!(),
+                                    };
+                                    expected.push(format!("{}\ta\t{result}", expected.len()));
+                                }
+                                assert_eq!(
+                                    simulate(&script, OutputFormat::ReplayTsv).unwrap(),
+                                    expected,
+                                    "scenario: {script}"
+                                );
+                                scenarios += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(scenarios, 29_160);
+    }
+}
